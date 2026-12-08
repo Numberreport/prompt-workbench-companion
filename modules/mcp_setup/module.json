@@ -1,0 +1,11 @@
+{
+  "id": "mcp_setup",
+  "name": "智能体一键配置",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "pending",
+  "processor": "program",
+  "implementation": "implementation/setup.py"
+}

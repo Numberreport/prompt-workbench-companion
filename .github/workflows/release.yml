@@ -1,0 +1,222 @@
+name: Release Companion
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（不含 v，如 0.1.0）"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+            ffmpeg_url: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
+            ffprobe_url: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip"
+          - runner: macos-13
+            arch: x64
+            ffmpeg_url: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip"
+            ffprobe_url: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ github.event.inputs.version || '0.1.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch upstream local-artifact-sync.py
+        env:
+          WORKBENCH_REPO_TOKEN: ${{ secrets.WORKBENCH_REPO_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p _upstream_agent
+          if [ -n "$WORKBENCH_REPO_TOKEN" ]; then
+            git clone --depth 1 "https://x-access-token:${WORKBENCH_REPO_TOKEN}@github.com/Numberreport/prompt-workbench.git" _workbench_repo
+            cp _workbench_repo/workbench/local-artifact-sync.py _upstream_agent/local-artifact-sync.py
+            if [ -f _workbench_repo/workbench/local_channels.py ]; then
+              cp _workbench_repo/workbench/local_channels.py _upstream_agent/local_channels.py
+            fi
+          else
+            curl -fsSL "https://workbench.xunux.top/prompt-workbench-web.zip" -o _web_skill.zip
+            unzip -q _web_skill.zip -d _web_skill
+            FOUND=$(find _web_skill -name "local-artifact-sync.py" | head -n 1)
+            if [ -z "$FOUND" ]; then
+              echo "Failed to locate local-artifact-sync.py in prompt-workbench-web.zip" >&2
+              exit 1
+            fi
+            cp "$FOUND" _upstream_agent/local-artifact-sync.py
+            FOUND_DIR=$(dirname "$FOUND")
+            if [ -f "$FOUND_DIR/local_channels.py" ]; then
+              cp "$FOUND_DIR/local_channels.py" _upstream_agent/local_channels.py
+            fi
+          fi
+
+      - name: Download static ffmpeg & ffprobe
+        shell: bash
+        run: |
+          mkdir -p _ffmpeg
+          curl -fsSL "${{ matrix.ffmpeg_url }}" -o _ffmpeg/ffmpeg.zip
+          curl -fsSL "${{ matrix.ffprobe_url }}" -o _ffmpeg/ffprobe.zip
+          unzip -qo _ffmpeg/ffmpeg.zip -d _ffmpeg
+          unzip -qo _ffmpeg/ffprobe.zip -d _ffmpeg
+          chmod +x _ffmpeg/ffmpeg _ffmpeg/ffprobe
+          _ffmpeg/ffmpeg -version | head -n 1
+          _ffmpeg/ffprobe -version | head -n 1
+
+      - name: Build standalone supervisor binary
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m PyInstaller --noconfirm --clean --onefile \
+            --name pw-agent-supervisor \
+            --distpath _sup_dist \
+            modules/agent_supervisor/implementation/supervisor.py
+
+      - name: Build macOS .app and .dmg
+        shell: bash
+        run: |
+          python modules/release_packager/implementation/build_macos.py \
+            --out-dir dist \
+            --agent-script _upstream_agent/local-artifact-sync.py \
+            --ffmpeg-dir _ffmpeg \
+            --supervisor-bin _sup_dist/pw-agent-supervisor \
+            --dmg \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ steps.ver.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-macos-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/build-manifest-*.json
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $v = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          } else {
+            $v = "${{ github.event.inputs.version }}"
+            if (-not $v) { $v = "0.1.0" }
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch upstream local-artifact-sync.py
+        env:
+          WORKBENCH_REPO_TOKEN: ${{ secrets.WORKBENCH_REPO_TOKEN }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _upstream_agent | Out-Null
+          if ($env:WORKBENCH_REPO_TOKEN) {
+            git clone --depth 1 "https://x-access-token:$($env:WORKBENCH_REPO_TOKEN)@github.com/Numberreport/prompt-workbench.git" _workbench_repo
+            Copy-Item _workbench_repo/workbench/local-artifact-sync.py _upstream_agent/local-artifact-sync.py
+            if (Test-Path _workbench_repo/workbench/local_channels.py) {
+              Copy-Item _workbench_repo/workbench/local_channels.py _upstream_agent/local_channels.py
+            }
+          } else {
+            Invoke-WebRequest -Uri "https://workbench.xunux.top/prompt-workbench-web.zip" -OutFile _web_skill.zip
+            Expand-Archive -Path _web_skill.zip -DestinationPath _web_skill -Force
+            $found = Get-ChildItem -Path _web_skill -Recurse -Filter "local-artifact-sync.py" | Select-Object -First 1
+            if (-not $found) { throw "local-artifact-sync.py not found in prompt-workbench-web.zip" }
+            Copy-Item $found.FullName _upstream_agent/local-artifact-sync.py
+            $lc = Join-Path $found.DirectoryName "local_channels.py"
+            if (Test-Path $lc) { Copy-Item $lc _upstream_agent/local_channels.py }
+          }
+
+      - name: Download static Windows ffmpeg & ffprobe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _ffmpeg | Out-Null
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          Invoke-WebRequest -Uri $url -OutFile _ffmpeg.zip
+          Expand-Archive -Path _ffmpeg.zip -DestinationPath _ffmpeg_raw -Force
+          $ff = Get-ChildItem -Path _ffmpeg_raw -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $fp = Get-ChildItem -Path _ffmpeg_raw -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Copy-Item $ff.FullName _ffmpeg/ffmpeg.exe
+          Copy-Item $fp.FullName _ffmpeg/ffprobe.exe
+          &_ffmpeg/ffmpeg.exe -version | Select-Object -First 1
+
+      - name: Build Windows portable package
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python modules/release_packager/implementation/build_windows.py `
+            --out-dir dist `
+            --agent-script _upstream_agent/local-artifact-sync.py `
+            --ffmpeg-dir _ffmpeg `
+            --version "${{ steps.ver.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-windows-x64
+          path: |
+            dist/*.zip
+            dist/build-manifest-*.json
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd release_assets
+          sha256sum *.dmg *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release_assets/*.dmg
+            release_assets/*.zip
+            release_assets/*.json
+            release_assets/SHA256SUMS.txt
+          body: |
+            ## 提示词工作台本机伴侣
+
+            免装 Python、免装 ffmpeg、免敲命令行，双击运行常驻托盘并自动保持 `127.0.0.1:18793` 本机代理在线。
+
+            - **macOS (Apple Silicon / M 芯片)**：下载 `*-macos-arm64.dmg`
+            - **macOS (Intel 芯片)**：下载 `*-macos-x64.dmg`
+            - **Windows (64 位)**：下载 `*-windows-x64.zip`，解压后双击 `提示词工作台伴侣.exe`
+
+            > 首次打开如遇系统未签名提示：macOS 右键应用点「打开」（或到系统设置 → 隐私与安全性点「仍要打开」）；Windows 点「更多信息 → 仍要运行」。

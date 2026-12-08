@@ -1,0 +1,11 @@
+{
+  "id": "release_packager",
+  "name": "打包与发布",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "ready",
+  "processor": "program",
+  "implementation": "implementation/build_macos.py"
+}

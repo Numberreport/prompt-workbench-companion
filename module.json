@@ -1,0 +1,15 @@
+{
+  "id": "prompt_workbench_companion",
+  "name": "提示词工作台本机伴侣",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "ready",
+  "processor": "program",
+  "verify": "verify.mjs",
+  "rootFiles": [
+    "verify.mjs",
+    "tests"
+  ]
+}

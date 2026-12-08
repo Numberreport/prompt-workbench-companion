@@ -1,0 +1,46 @@
+{
+  "stop": "代理持续在线稳定或用户退出伴侣应用时停止回传",
+  "connections": [
+    {
+      "from": { "module": "$self", "port": "user_action" },
+      "to": { "module": "tray_app", "port": "tray_event" },
+      "info": "用户的托盘操作、开机自启、目录修改或配置触发"
+    },
+    {
+      "from": { "module": "tray_app", "port": "supervisor_command" },
+      "to": { "module": "agent_supervisor", "port": "control_command" },
+      "info": "启动、重启、停止或重载产物目录的代理控制命令"
+    },
+    {
+      "from": { "module": "agent_supervisor", "port": "agent_status" },
+      "to": { "module": "tray_app", "port": "status_update" },
+      "kind": "support",
+      "info": "代理在线状态、端口、ffmpeg 就绪情况与异常日志摘要"
+    },
+    {
+      "from": { "module": "agent_supervisor", "port": "local_agent_endpoint" },
+      "to": { "module": "$self", "port": "local_agent_endpoint" },
+      "info": "对外提供持续可用的本机媒体代理服务（127.0.0.1:18793）"
+    },
+    {
+      "from": { "module": "tray_app", "port": "setup_request" },
+      "to": { "module": "mcp_setup", "port": "setup_request" },
+      "info": "用户填写的服务器地址、令牌与目标智能体客户端列表"
+    },
+    {
+      "from": { "module": "mcp_setup", "port": "setup_result" },
+      "to": { "module": "$self", "port": "agent_setup_result" },
+      "info": "MCP 写入结果、备份路径或导出配置片段"
+    },
+    {
+      "from": { "module": "$self", "port": "build_request" },
+      "to": { "module": "release_packager", "port": "build_request" },
+      "info": "同步代理源码与打包跨平台安装包的构建请求"
+    },
+    {
+      "from": { "module": "release_packager", "port": "release_artifact" },
+      "to": { "module": "$self", "port": "release_artifact" },
+      "info": "产出的 macOS / Windows 安装包与版本清单"
+    }
+  ]
+}

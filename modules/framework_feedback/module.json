@@ -1,0 +1,10 @@
+{
+  "id": "framework_feedback",
+  "name": "框架反馈",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "ready",
+  "implementation": "implementation/instructions.md"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "tray_app",
+  "name": "托盘应用",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "ready",
+  "processor": "program",
+  "implementation": "implementation/macos/CompanionApp.swift"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "agent_supervisor",
+  "name": "本机代理守护",
+  "template": {
+    "id": "project-framework",
+    "version": "3.0.0"
+  },
+  "status": "ready",
+  "processor": "program",
+  "implementation": "implementation/supervisor.py"
+}

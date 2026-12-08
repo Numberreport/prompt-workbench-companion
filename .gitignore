@@ -1,0 +1,22 @@
+# 运行数据与临时文件，配套定义继续版本管理
+workspace/
+node_modules/
+__pycache__/
+.venv/
+venv/
+dist/
+build/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+credentials.json
+secrets.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+.canvas-drafts/
