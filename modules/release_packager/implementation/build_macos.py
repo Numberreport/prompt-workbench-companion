@@ -16,6 +16,7 @@ import py_compile
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -181,25 +182,34 @@ def build_macos_app(
         dmg_stage.mkdir(parents=True, exist_ok=True)
         shutil.copytree(app_dir, dmg_stage / DEFAULT_APP_NAME, symlinks=True)
         os.symlink("/Applications", dmg_stage / "Applications")
-        hdi = subprocess.run(
-            [
-                "hdiutil",
-                "create",
-                "-volname",
-                "提示词工作台伴侣",
-                "-srcfolder",
-                str(dmg_stage),
-                "-ov",
-                "-format",
-                "UDZO",
-                str(dmg_path),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        hdi = None
+        for attempt in range(1, 5):
+            if dmg_path.exists():
+                dmg_path.unlink()
+            hdi = subprocess.run(
+                [
+                    "hdiutil",
+                    "create",
+                    "-volname",
+                    "PromptWorkbenchCompanion",
+                    "-srcfolder",
+                    str(dmg_stage),
+                    "-fs",
+                    "HFS+",
+                    "-ov",
+                    "-format",
+                    "UDZO",
+                    str(dmg_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if hdi.returncode == 0:
+                break
+            time.sleep(3 * attempt)
         shutil.rmtree(dmg_stage, ignore_errors=True)
-        if hdi.returncode != 0:
-            raise RuntimeError(f"hdiutil 生成 dmg 失败:\n{hdi.stderr}")
+        if hdi is None or hdi.returncode != 0:
+            raise RuntimeError(f"hdiutil 生成 dmg 失败:\n{hdi.stderr if hdi else ''}")
         dmg_path_str = str(dmg_path)
         dmg_sha256 = sha256_file(dmg_path)
 
