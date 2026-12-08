@@ -61,10 +61,6 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         chooseDir.target = self
         menu.addItem(chooseDir)
 
-        let setupMcp = NSMenuItem(title: "一键配置智能体（阶段 3）", action: #selector(showMcpPlaceholder), keyEquivalent: "")
-        setupMcp.target = self
-        menu.addItem(setupMcp)
-
         menu.addItem(NSMenuItem.separator())
 
         let restartItem = NSMenuItem(title: "重启本机代理", action: #selector(restartSupervisor), keyEquivalent: "r")
@@ -296,15 +292,6 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
             dirMenuItem.title = "产物目录：\(url.path)"
             restartSupervisor()
         }
-    }
-
-    @objc private func showMcpPlaceholder() {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "一键配置智能体"
-        alert.informativeText = "该功能将在阶段 3 接入，计划支持 Antigravity、Cursor、Codex 自动写入，以及豆包工作、DeepSeek Harness 配置导出。"
-        alert.addButton(withTitle: "知道了")
-        alert.runModal()
     }
 
     @objc private func restartSupervisor() {

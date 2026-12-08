@@ -4,7 +4,7 @@
     {
       "from": { "module": "$self", "port": "user_action" },
       "to": { "module": "tray_app", "port": "tray_event" },
-      "info": "用户的托盘操作、开机自启、目录修改或配置触发"
+      "info": "用户的托盘操作、开机自启或产物目录修改"
     },
     {
       "from": { "module": "tray_app", "port": "supervisor_command" },
@@ -21,16 +21,6 @@
       "from": { "module": "agent_supervisor", "port": "local_agent_endpoint" },
       "to": { "module": "$self", "port": "local_agent_endpoint" },
       "info": "对外提供持续可用的本机媒体代理服务（127.0.0.1:18793）"
-    },
-    {
-      "from": { "module": "tray_app", "port": "setup_request" },
-      "to": { "module": "mcp_setup", "port": "setup_request" },
-      "info": "用户填写的服务器地址、令牌与目标智能体客户端列表"
-    },
-    {
-      "from": { "module": "mcp_setup", "port": "setup_result" },
-      "to": { "module": "$self", "port": "agent_setup_result" },
-      "info": "MCP 写入结果、备份路径或导出配置片段"
     },
     {
       "from": { "module": "$self", "port": "build_request" },

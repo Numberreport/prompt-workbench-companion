@@ -14,7 +14,7 @@ class InvariantsTest(unittest.TestCase):
         self.assertEqual(hits, [], f"不应在本仓源码树保存代理脚本副本: {hits}")
 
     def test_required_modules_exist(self) -> None:
-        for mod in ("agent_supervisor", "tray_app", "mcp_setup", "release_packager"):
+        for mod in ("agent_supervisor", "tray_app", "release_packager"):
             self.assertTrue((ROOT / "modules" / mod / "module.json").is_file(), mod)
 
 
