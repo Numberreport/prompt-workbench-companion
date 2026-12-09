@@ -123,12 +123,12 @@ jobs:
           PID=$!
           trap "kill $PID 2>/dev/null || true" EXIT
           for i in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:18799/local/health | grep -q '"ok": true'; then
+            if curl -fsS http://127.0.0.1:18799/local/health | python -c "import sys,json; assert json.load(sys.stdin).get('ok') is True" 2>/dev/null; then
               break
             fi
             sleep 0.25
           done
-          curl -fsS http://127.0.0.1:18799/local/health | grep -q '"ok": true'
+          curl -fsS http://127.0.0.1:18799/local/health | python -c "import sys,json; d=json.load(sys.stdin); assert d.get('ok') is True and d.get('ffmpeg') is True, d"
           curl -fsS -o /dev/null -w "projects_html=%{http_code}\n" http://127.0.0.1:18799/projects.html | grep -q "projects_html=200"
 
       - uses: actions/upload-artifact@v4
