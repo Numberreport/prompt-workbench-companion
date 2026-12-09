@@ -164,6 +164,8 @@ def build_child_env(ffmpeg_dir: Path | None = None) -> dict[str, str]:
     parts = [p for p in extra_paths if p] + ([current_path] if current_path else [])
     env["PATH"] = os.pathsep.join(parts)
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -383,7 +385,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return ns
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_utf8_stdio()
     args = parse_args(argv)
     if args.command == "serve-agent":
         script = resolve_agent_script(args.agent_script or None)

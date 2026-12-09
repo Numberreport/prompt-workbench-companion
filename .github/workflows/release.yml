@@ -180,6 +180,7 @@ jobs:
             --version "${{ steps.ver.outputs.version }}"
 
       - name: Smoke test frozen Windows companion
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $exe = "dist/_win_build/dist/提示词工作台伴侣/提示词工作台伴侣.exe"
