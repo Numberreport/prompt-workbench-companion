@@ -68,6 +68,8 @@ def build_macos_app(
     supervisor_bin: str | None = None,
     create_dmg: bool = False,
     arch_label: str = "",
+    runtime_dir: Path | None = None,
+    ui_dir: Path | None = None,
 ) -> dict:
     if sys.platform != "darwin":
         raise RuntimeError("build_macos.py 仅支持在 macOS 上运行")
@@ -154,6 +156,30 @@ def build_macos_app(
         py_compile.compile(str(local_channels), doraise=True)
         shutil.copy2(local_channels, agent_dir / "local_channels.py")
         bundled_channels = True
+    local_runtime_py = agent_script.with_name("local_workbench_runtime.py")
+    bundled_local_workbench_runtime = False
+    if local_runtime_py.is_file():
+        py_compile.compile(str(local_runtime_py), doraise=True)
+        shutil.copy2(local_runtime_py, agent_dir / "local_workbench_runtime.py")
+        bundled_local_workbench_runtime = True
+
+    bundled_runtime = False
+    if runtime_dir and runtime_dir.is_dir():
+        shutil.copytree(
+            runtime_dir,
+            res_dir / "runtime",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        bundled_runtime = True
+
+    bundled_ui = False
+    if ui_dir and ui_dir.is_dir():
+        shutil.copytree(
+            ui_dir,
+            res_dir / "ui",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        bundled_ui = True
 
     # 可选打入静态 ffmpeg / ffprobe
     ff, fp = find_ffmpeg_pair(ffmpeg_dir)
@@ -223,6 +249,9 @@ def build_macos_app(
         "source_agent_script": str(agent_script),
         "source_agent_sha256": sha256_file(agent_script),
         "bundled_local_channels": bundled_channels,
+        "bundled_local_workbench_runtime": bundled_local_workbench_runtime,
+        "bundled_runtime": bundled_runtime,
+        "bundled_ui": bundled_ui,
         "bundled_supervisor_bin": bundled_supervisor_bin,
         "bundled_ffmpeg": bundled_ffmpeg,
         "bundled_ffprobe": bundled_ffprobe,
@@ -239,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=str(ROOT / "dist"), help="输出目录（默认 dist/）")
     parser.add_argument("--agent-script", default="", help="主仓 local-artifact-sync.py 路径")
     parser.add_argument("--ffmpeg-dir", default="", help="静态 ffmpeg/ffprobe 所在目录")
+    parser.add_argument("--runtime-dir", default="", help="本体裁剪 runtime/ 目录")
+    parser.add_argument("--ui-dir", default="", help="本体前端 ui/ 目录")
     parser.add_argument("--supervisor-bin", default="", help="PyInstaller 打包后的独立 supervisor 可执行文件")
     parser.add_argument("--dmg", action="store_true", help="同时生成 .dmg 安装包")
     parser.add_argument("--arch", default="", help="架构标签（如 arm64 / x64）")
@@ -254,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
         supervisor_bin=args.supervisor_bin or None,
         create_dmg=args.dmg,
         arch_label=args.arch,
+        runtime_dir=Path(args.runtime_dir).expanduser().resolve() if args.runtime_dir else None,
+        ui_dir=Path(args.ui_dir).expanduser().resolve() if args.ui_dir else None,
     )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0

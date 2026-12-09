@@ -18,19 +18,34 @@ SUPERVISOR_SRC = ROOT / "modules" / "agent_supervisor" / "implementation" / "sup
 APP_VERSION = "0.1.0"
 FROZEN_HIDDEN_IMPORTS = (
     "argparse",
+    "ast",
+    "atexit",
     "base64",
+    "binascii",
+    "concurrent.futures",
     "contextlib",
+    "contextvars",
     "copy",
     "dataclasses",
     "datetime",
+    "difflib",
+    "filecmp",
+    "fractions",
+    "getpass",
+    "gzip",
     "hashlib",
+    "hmac",
     "http",
     "http.client",
     "http.server",
+    "importlib.abc",
+    "importlib.machinery",
+    "importlib.util",
     "io",
     "json",
     "math",
     "mimetypes",
+    "queue",
     "re",
     "runpy",
     "secrets",
@@ -46,6 +61,8 @@ FROZEN_HIDDEN_IMPORTS = (
     "urllib.request",
     "uuid",
     "winreg",
+    "xml.etree.ElementTree",
+    "xml.sax.saxutils",
     "zipfile",
 )
 
@@ -63,6 +80,8 @@ def build_windows_zip(
     agent_script: Path,
     ffmpeg_dir: Path | None = None,
     version: str = APP_VERSION,
+    runtime_dir: Path | None = None,
+    ui_dir: Path | None = None,
 ) -> dict:
     if sys.platform != "win32":
         raise RuntimeError("build_windows.py 仅支持在 Windows 上运行")
@@ -82,6 +101,22 @@ def build_windows_zip(
     local_channels = agent_script.with_name("local_channels.py")
     if local_channels.is_file():
         shutil.copy2(local_channels, stage_agent / "local_channels.py")
+    local_runtime_py = agent_script.with_name("local_workbench_runtime.py")
+    bundled_local_workbench_runtime = False
+    if local_runtime_py.is_file():
+        py_compile.compile(str(local_runtime_py), doraise=True)
+        shutil.copy2(local_runtime_py, stage_agent / "local_workbench_runtime.py")
+        bundled_local_workbench_runtime = True
+
+    extra_data_args: list[str] = []
+    bundled_runtime = False
+    if runtime_dir and runtime_dir.is_dir():
+        extra_data_args.extend(["--add-data", f"{runtime_dir};runtime"])
+        bundled_runtime = True
+    bundled_ui = False
+    if ui_dir and ui_dir.is_dir():
+        extra_data_args.extend(["--add-data", f"{ui_dir};ui"])
+        bundled_ui = True
 
     cmd = [
         sys.executable,
@@ -103,6 +138,7 @@ def build_windows_zip(
         f"{SUPERVISOR_SRC};.",
         "--add-data",
         f"{stage_agent};agent",
+        *extra_data_args,
         *[arg for mod in FROZEN_HIDDEN_IMPORTS for arg in ("--hidden-import", mod)],
         str(TRAY_SRC),
     ]
@@ -140,6 +176,9 @@ def build_windows_zip(
         "artifact_sha256": sha256_file(zip_path),
         "bundled_ffmpeg": bundled_ffmpeg,
         "bundled_ffprobe": bundled_ffprobe,
+        "bundled_local_workbench_runtime": bundled_local_workbench_runtime,
+        "bundled_runtime": bundled_runtime,
+        "bundled_ui": bundled_ui,
     }
     (out_dir / "build-manifest-windows-x64.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -152,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default=str(ROOT / "dist"))
     parser.add_argument("--agent-script", required=True)
     parser.add_argument("--ffmpeg-dir", default="")
+    parser.add_argument("--runtime-dir", default="")
+    parser.add_argument("--ui-dir", default="")
     parser.add_argument("--version", default=APP_VERSION)
     args = parser.parse_args(argv)
 
@@ -160,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
         agent_script=Path(args.agent_script).expanduser().resolve(),
         ffmpeg_dir=Path(args.ffmpeg_dir).expanduser().resolve() if args.ffmpeg_dir else None,
         version=args.version,
+        runtime_dir=Path(args.runtime_dir).expanduser().resolve() if args.runtime_dir else None,
+        ui_dir=Path(args.ui_dir).expanduser().resolve() if args.ui_dir else None,
     )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0

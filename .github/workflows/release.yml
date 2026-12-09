@@ -46,32 +46,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Fetch upstream local-artifact-sync.py
-        env:
-          WORKBENCH_REPO_TOKEN: ${{ secrets.WORKBENCH_REPO_TOKEN }}
+      - name: Fetch upstream agent, runtime, and UI bundle
         shell: bash
         run: |
-          mkdir -p _upstream_agent
-          if [ -n "$WORKBENCH_REPO_TOKEN" ]; then
-            git clone --depth 1 "https://x-access-token:${WORKBENCH_REPO_TOKEN}@github.com/Numberreport/prompt-workbench.git" _workbench_repo
-            cp _workbench_repo/workbench/local-artifact-sync.py _upstream_agent/local-artifact-sync.py
-            if [ -f _workbench_repo/workbench/local_channels.py ]; then
-              cp _workbench_repo/workbench/local_channels.py _upstream_agent/local_channels.py
-            fi
-          else
-            curl -fsSL "https://workbench.xunux.top/prompt-workbench-web.zip" -o _web_skill.zip
-            unzip -q _web_skill.zip -d _web_skill
-            FOUND=$(find _web_skill -name "local-artifact-sync.py" | head -n 1)
-            if [ -z "$FOUND" ]; then
-              echo "Failed to locate local-artifact-sync.py in prompt-workbench-web.zip" >&2
-              exit 1
-            fi
-            cp "$FOUND" _upstream_agent/local-artifact-sync.py
-            FOUND_DIR=$(dirname "$FOUND")
-            if [ -f "$FOUND_DIR/local_channels.py" ]; then
-              cp "$FOUND_DIR/local_channels.py" _upstream_agent/local_channels.py
-            fi
+          mkdir -p _upstream_agent _web_skill
+          curl -fsSL "https://workbench.xunux.top/prompt-workbench-web.zip" -o _web_skill.zip
+          unzip -q _web_skill.zip -d _web_skill
+          BUNDLE_ROOT=$(dirname "$(find _web_skill -name "SKILL.md" | head -n 1)")
+          if [ ! -f "$BUNDLE_ROOT/scripts/local-artifact-sync.py" ] || [ ! -d "$BUNDLE_ROOT/runtime" ] || [ ! -d "$BUNDLE_ROOT/ui" ]; then
+            echo "Incomplete prompt-workbench-web.zip bundle under $BUNDLE_ROOT" >&2
+            exit 1
           fi
+          cp "$BUNDLE_ROOT/scripts/local-artifact-sync.py" _upstream_agent/local-artifact-sync.py
+          for extra in local_channels.py local_workbench_runtime.py; do
+            if [ -f "$BUNDLE_ROOT/scripts/$extra" ]; then
+              cp "$BUNDLE_ROOT/scripts/$extra" "_upstream_agent/$extra"
+            fi
+          done
+          cp -R "$BUNDLE_ROOT/runtime" _upstream_runtime
+          cp -R "$BUNDLE_ROOT/ui" _upstream_ui
 
       - name: Download static ffmpeg & ffprobe
         shell: bash
@@ -92,6 +85,17 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile \
             --name pw-agent-supervisor \
             --distpath _sup_dist \
+            --hidden-import ast --hidden-import atexit --hidden-import base64 --hidden-import binascii \
+            --hidden-import concurrent.futures --hidden-import contextlib --hidden-import contextvars \
+            --hidden-import copy --hidden-import dataclasses --hidden-import datetime --hidden-import difflib \
+            --hidden-import fcntl --hidden-import filecmp --hidden-import fractions --hidden-import getpass \
+            --hidden-import gzip --hidden-import hashlib --hidden-import hmac --hidden-import http \
+            --hidden-import http.client --hidden-import http.server --hidden-import importlib.abc \
+            --hidden-import importlib.machinery --hidden-import importlib.util --hidden-import mimetypes \
+            --hidden-import queue --hidden-import runpy --hidden-import secrets --hidden-import shutil \
+            --hidden-import urllib.error --hidden-import urllib.parse --hidden-import urllib.request \
+            --hidden-import uuid --hidden-import xml.etree.ElementTree --hidden-import xml.sax.saxutils \
+            --hidden-import zipfile \
             modules/agent_supervisor/implementation/supervisor.py
 
       - name: Build macOS .app and .dmg
@@ -101,10 +105,31 @@ jobs:
             --out-dir dist \
             --agent-script _upstream_agent/local-artifact-sync.py \
             --ffmpeg-dir _ffmpeg \
+            --runtime-dir _upstream_runtime \
+            --ui-dir _upstream_ui \
             --supervisor-bin _sup_dist/pw-agent-supervisor \
             --dmg \
             --arch "${{ matrix.arch }}" \
             --version "${{ steps.ver.outputs.version }}"
+
+      - name: Smoke test frozen macOS companion runtime and UI
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          RES="dist/提示词工作台伴侣.app/Contents/Resources"
+          PATH="$RES/bin:$PATH" "$RES/bin/pw-agent-supervisor" serve-agent \
+            --agent-script "$RES/agent/local-artifact-sync.py" \
+            -- --serve-only --port 18799 --dir /tmp/pw-smoke-mac &
+          PID=$!
+          trap "kill $PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18799/local/health | grep -q '"ok": true'; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:18799/local/health | grep -q '"ok": true'
+          curl -fsS -o /dev/null -w "projects_html=%{http_code}\n" http://127.0.0.1:18799/projects.html | grep -q "projects_html=200"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -134,27 +159,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Fetch upstream local-artifact-sync.py
-        env:
-          WORKBENCH_REPO_TOKEN: ${{ secrets.WORKBENCH_REPO_TOKEN }}
+      - name: Fetch upstream agent, runtime, and UI bundle
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path _upstream_agent | Out-Null
-          if ($env:WORKBENCH_REPO_TOKEN) {
-            git clone --depth 1 "https://x-access-token:$($env:WORKBENCH_REPO_TOKEN)@github.com/Numberreport/prompt-workbench.git" _workbench_repo
-            Copy-Item _workbench_repo/workbench/local-artifact-sync.py _upstream_agent/local-artifact-sync.py
-            if (Test-Path _workbench_repo/workbench/local_channels.py) {
-              Copy-Item _workbench_repo/workbench/local_channels.py _upstream_agent/local_channels.py
-            }
-          } else {
-            Invoke-WebRequest -Uri "https://workbench.xunux.top/prompt-workbench-web.zip" -OutFile _web_skill.zip
-            Expand-Archive -Path _web_skill.zip -DestinationPath _web_skill -Force
-            $found = Get-ChildItem -Path _web_skill -Recurse -Filter "local-artifact-sync.py" | Select-Object -First 1
-            if (-not $found) { throw "local-artifact-sync.py not found in prompt-workbench-web.zip" }
-            Copy-Item $found.FullName _upstream_agent/local-artifact-sync.py
-            $lc = Join-Path $found.DirectoryName "local_channels.py"
-            if (Test-Path $lc) { Copy-Item $lc _upstream_agent/local_channels.py }
+          Invoke-WebRequest -Uri "https://workbench.xunux.top/prompt-workbench-web.zip" -OutFile _web_skill.zip
+          Expand-Archive -Path _web_skill.zip -DestinationPath _web_skill -Force
+          $skillMd = Get-ChildItem -Path _web_skill -Recurse -Filter "SKILL.md" | Select-Object -First 1
+          if (-not $skillMd) { throw "SKILL.md not found in prompt-workbench-web.zip" }
+          $bundleRoot = $skillMd.DirectoryName
+          $scriptsDir = Join-Path $bundleRoot "scripts"
+          $runtimeDir = Join-Path $bundleRoot "runtime"
+          $uiDir = Join-Path $bundleRoot "ui"
+          if (-not (Test-Path (Join-Path $scriptsDir "local-artifact-sync.py")) -or -not (Test-Path $runtimeDir) -or -not (Test-Path $uiDir)) {
+            throw "Incomplete prompt-workbench-web.zip bundle under $bundleRoot"
           }
+          Copy-Item (Join-Path $scriptsDir "local-artifact-sync.py") _upstream_agent/local-artifact-sync.py
+          foreach ($extra in @("local_channels.py", "local_workbench_runtime.py")) {
+            $p = Join-Path $scriptsDir $extra
+            if (Test-Path $p) { Copy-Item $p "_upstream_agent/$extra" }
+          }
+          Copy-Item -Recurse -Force $runtimeDir _upstream_runtime
+          Copy-Item -Recurse -Force $uiDir _upstream_ui
 
       - name: Download static Windows ffmpeg & ffprobe
         shell: pwsh
@@ -177,6 +203,8 @@ jobs:
             --out-dir dist `
             --agent-script _upstream_agent/local-artifact-sync.py `
             --ffmpeg-dir _ffmpeg `
+            --runtime-dir _upstream_runtime `
+            --ui-dir _upstream_ui `
             --version "${{ steps.ver.outputs.version }}"
 
       - name: Smoke test frozen Windows companion
@@ -187,8 +215,23 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Missing frozen exe: $exe" }
           $agent = Get-ChildItem -Path "dist/_win_build/dist/提示词工作台伴侣" -Recurse -Filter "local-artifact-sync.py" | Select-Object -First 1
           if (-not $agent) { throw "Missing bundled local-artifact-sync.py" }
-          & $exe serve-agent --agent-script $agent.FullName -- --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "Frozen serve-agent smoke test failed with code $LASTEXITCODE" }
+          $proc = Start-Process -FilePath $exe -ArgumentList @("serve-agent", "--agent-script", $agent.FullName, "--", "--serve-only", "--port", "18799", "--dir", "$env:TEMP\pw-smoke-win") -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              if ($proc.HasExited) { throw "Frozen serve-agent exited early with code $($proc.ExitCode)" }
+              try {
+                $h = Invoke-RestMethod -Uri "http://127.0.0.1:18799/local/health" -TimeoutSec 2
+                if ($h.ok -eq $true) { $ok = $true; break }
+              } catch {}
+              Start-Sleep -Milliseconds 250
+            }
+            if (-not $ok) { throw "Health check never became ok" }
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:18799/projects.html" -TimeoutSec 5
+            if ($page.StatusCode -ne 200) { throw "Expected 200 for /projects.html, got $($page.StatusCode)" }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
