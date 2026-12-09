@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ def _load_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -51,6 +53,18 @@ class WindowsTrayTests(unittest.TestCase):
         hidden = set(build_win.FROZEN_HIDDEN_IMPORTS)
         for mod in ("http.server", "http.client", "urllib.request", "mimetypes", "uuid", "zipfile", "runpy", "secrets"):
             self.assertIn(mod, hidden)
+
+    def test_supervisor_parse_args_splits_serve_agent_extra_cleanly(self) -> None:
+        sup_mod = _load_module(
+            "test_supervisor_parse_mod",
+            ROOT / "modules" / "agent_supervisor" / "implementation" / "supervisor.py",
+        )
+        ns = sup_mod.parse_args(
+            ["serve-agent", "--agent-script", "C:\\app\\local-artifact-sync.py", "--", "--serve-only", "--port", "18793"]
+        )
+        self.assertEqual(ns.command, "serve-agent")
+        self.assertEqual(ns.agent_script, "C:\\app\\local-artifact-sync.py")
+        self.assertEqual(ns.extra, ["--serve-only", "--port", "18793"])
 
 
 if __name__ == "__main__":

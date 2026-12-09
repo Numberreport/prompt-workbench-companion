@@ -363,6 +363,12 @@ class AgentSupervisor:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    extra: list[str] = []
+    if "--" in raw:
+        idx = raw.index("--")
+        extra = raw[idx + 1 :]
+        raw = raw[:idx]
     parser = argparse.ArgumentParser(description="提示词工作台本机代理守护")
     parser.add_argument("command", choices=["run", "status", "set-dir", "serve-agent"], default="status", nargs="?")
     parser.add_argument("--port", type=int, default=0, help="监听端口（默认读取配置或 18793）")
@@ -372,8 +378,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ffmpeg-dir", default="", help="内置 ffmpeg/ffprobe 所在目录")
     parser.add_argument("--python", dest="python_exe", default="", help="运行代理的 Python 可执行文件路径")
     parser.add_argument("--new-dir", default="", help="set-dir 子命令的新产物目录")
-    parser.add_argument("extra", nargs=argparse.REMAINDER, help="透传给 local-artifact-sync.py 的参数")
-    return parser.parse_args(argv)
+    ns = parser.parse_args(raw)
+    ns.extra = extra
+    return ns
 
 
 def main(argv: list[str] | None = None) -> int:
