@@ -236,13 +236,19 @@ class AgentSupervisor:
         env = build_child_env(self.cfg.ffmpeg_dir)
         self._log_file = self._open_log()
         self.external_agent = False
-        self.proc = subprocess.Popen(
-            cmd,
-            stdout=self._log_file,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
+        popen_kwargs: dict[str, Any] = {
+            "stdout": self._log_file,
+            "stderr": subprocess.STDOUT,
+            "env": env,
+        }
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+        self.proc = subprocess.Popen(cmd, **popen_kwargs)
 
         deadline = time.monotonic() + self.cfg.startup_timeout
         while time.monotonic() < deadline:

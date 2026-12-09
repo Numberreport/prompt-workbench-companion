@@ -16,6 +16,38 @@ ROOT = Path(__file__).resolve().parents[3]
 TRAY_SRC = ROOT / "modules" / "tray_app" / "implementation" / "windows" / "tray_win.py"
 SUPERVISOR_SRC = ROOT / "modules" / "agent_supervisor" / "implementation" / "supervisor.py"
 APP_VERSION = "0.1.0"
+FROZEN_HIDDEN_IMPORTS = (
+    "argparse",
+    "base64",
+    "contextlib",
+    "copy",
+    "dataclasses",
+    "datetime",
+    "hashlib",
+    "http",
+    "http.client",
+    "http.server",
+    "io",
+    "json",
+    "math",
+    "mimetypes",
+    "re",
+    "runpy",
+    "secrets",
+    "shutil",
+    "signal",
+    "socket",
+    "subprocess",
+    "tempfile",
+    "threading",
+    "time",
+    "urllib.error",
+    "urllib.parse",
+    "urllib.request",
+    "uuid",
+    "winreg",
+    "zipfile",
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -71,6 +103,7 @@ def build_windows_zip(
         f"{SUPERVISOR_SRC};.",
         "--add-data",
         f"{stage_agent};agent",
+        *[arg for mod in FROZEN_HIDDEN_IMPORTS for arg in ("--hidden-import", mod)],
         str(TRAY_SRC),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)

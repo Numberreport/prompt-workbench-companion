@@ -179,6 +179,16 @@ jobs:
             --ffmpeg-dir _ffmpeg `
             --version "${{ steps.ver.outputs.version }}"
 
+      - name: Smoke test frozen Windows companion
+        shell: pwsh
+        run: |
+          $exe = "dist/_win_build/dist/提示词工作台伴侣/提示词工作台伴侣.exe"
+          if (-not (Test-Path $exe)) { throw "Missing frozen exe: $exe" }
+          $agent = Get-ChildItem -Path "dist/_win_build/dist/提示词工作台伴侣" -Recurse -Filter "local-artifact-sync.py" | Select-Object -First 1
+          if (-not $agent) { throw "Missing bundled local-artifact-sync.py" }
+          & $exe serve-agent --agent-script $agent.FullName -- --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Frozen serve-agent smoke test failed with code $LASTEXITCODE" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: companion-windows-x64
