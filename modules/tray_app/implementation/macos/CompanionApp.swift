@@ -3,8 +3,8 @@ import Foundation
 
 final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     private let bundleId = Bundle.main.bundleIdentifier ?? "top.xunux.prompt-workbench-companion"
-    private let workbenchURL = URL(string: "https://workbench.xunux.top/")!
     private let launchAgentLabel = "top.xunux.prompt-workbench-companion"
+    private var workbenchPort = 18793
 
     private var statusItem: NSStatusItem!
     private var statusMenuItem: NSMenuItem!
@@ -228,7 +228,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyStatusPayload(_ payload: [String: Any]) {
         let state = payload["state"] as? String ?? "offline"
-        let port = payload["port"] as? Int ?? 18793
+        let port = payload["port"] as? Int ?? workbenchPort
+        workbenchPort = port
         let ffmpeg = payload["ffmpeg"] as? Bool ?? false
         let errorMsg = payload["error"] as? String ?? ""
         if let dir = payload["artifact_dir"] as? String, !dir.isEmpty {
@@ -273,7 +274,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openWorkbench() {
-        NSWorkspace.shared.open(workbenchURL)
+        guard let url = URL(string: "http://127.0.0.1:\(workbenchPort)/projects.html") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func chooseArtifactDir() {
