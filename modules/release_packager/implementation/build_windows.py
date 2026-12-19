@@ -60,6 +60,7 @@ FROZEN_HIDDEN_IMPORTS = (
     "urllib.parse",
     "urllib.request",
     "uuid",
+    "wave",
     "winreg",
     "xml.etree.ElementTree",
     "xml.sax.saxutils",

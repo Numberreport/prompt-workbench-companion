@@ -94,7 +94,7 @@ jobs:
             --hidden-import importlib.machinery --hidden-import importlib.util --hidden-import mimetypes \
             --hidden-import queue --hidden-import runpy --hidden-import secrets --hidden-import shutil \
             --hidden-import urllib.error --hidden-import urllib.parse --hidden-import urllib.request \
-            --hidden-import uuid --hidden-import xml.etree.ElementTree --hidden-import xml.sax.saxutils \
+            --hidden-import uuid --hidden-import wave --hidden-import xml.etree.ElementTree --hidden-import xml.sax.saxutils \
             --hidden-import zipfile \
             modules/agent_supervisor/implementation/supervisor.py
 
