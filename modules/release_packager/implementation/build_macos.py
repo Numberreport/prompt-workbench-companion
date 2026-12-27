@@ -25,6 +25,80 @@ SUPERVISOR_SRC = ROOT / "modules" / "agent_supervisor" / "implementation" / "sup
 DEFAULT_APP_NAME = "提示词工作台伴侣.app"
 BUNDLE_ID = "top.xunux.prompt-workbench-companion"
 APP_VERSION = "0.1.0"
+MIN_MACOS_VERSION = "12.0"
+
+_MACHO_MAGICS = frozenset({
+    b"\xcf\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xce",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf",
+    b"\xbf\xba\xfe\xca",
+})
+
+
+def _normalize_swift_arch(arch_label: str = "") -> str:
+    raw = (arch_label or os.uname().machine).strip().lower()
+    if raw in ("x64", "x86_64", "amd64"):
+        return "x86_64"
+    if raw in ("arm64", "aarch64"):
+        return "arm64"
+    return raw
+
+
+def _version_tuple(version_str: str) -> tuple[int, ...]:
+    parts = [int(p) for p in version_str.strip().split(".") if p.isdigit()]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts or [0])
+
+
+def _is_macho_file(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) in _MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def read_macho_min_macos_versions(path: Path) -> list[str]:
+    out = subprocess.check_output(["otool", "-l", str(path)], text=True)
+    versions: list[str] = []
+    current_cmd = ""
+    for raw_line in out.splitlines():
+        line = raw_line.strip()
+        if line.startswith("cmd "):
+            current_cmd = line.split(None, 1)[1].strip()
+        elif current_cmd == "LC_BUILD_VERSION" and line.startswith("minos "):
+            versions.append(line.split()[1])
+        elif current_cmd == "LC_VERSION_MIN_MACOSX" and line.startswith("version "):
+            versions.append(line.split()[1])
+    return versions
+
+
+def verify_macos_bundle_min_version(app_dir: Path, max_version: str = MIN_MACOS_VERSION) -> dict[str, list[str]]:
+    max_tuple = _version_tuple(max_version)
+    checked: dict[str, list[str]] = {}
+    violations: list[str] = []
+    for path in sorted(app_dir.rglob("*")):
+        if not path.is_file() or path.is_symlink() or not _is_macho_file(path):
+            continue
+        rel = path.relative_to(app_dir).as_posix()
+        versions = read_macho_min_macos_versions(path)
+        checked[rel] = versions
+        for ver in versions:
+            if _version_tuple(ver) > max_tuple:
+                violations.append(f"{rel}: minos {ver} > {max_version}")
+    exec_rel = "Contents/MacOS/PromptWorkbenchCompanion"
+    if not checked.get(exec_rel):
+        violations.append(f"{exec_rel}: 未读取到 macOS 最低系统版本信息")
+    if violations:
+        raise RuntimeError(
+            f"macOS 应用包含高于最低系统要求 ({max_version}) 的二进制:\n" + "\n".join(violations)
+        )
+    return checked
 
 
 def sha256_file(path: Path) -> str:
@@ -70,6 +144,7 @@ def build_macos_app(
     arch_label: str = "",
     runtime_dir: Path | None = None,
     ui_dir: Path | None = None,
+    min_macos_version: str = MIN_MACOS_VERSION,
 ) -> dict:
     if sys.platform != "darwin":
         raise RuntimeError("build_macos.py 仅支持在 macOS 上运行")
@@ -93,9 +168,12 @@ def build_macos_app(
         d.mkdir(parents=True, exist_ok=True)
 
     exec_path = macos_dir / "PromptWorkbenchCompanion"
+    swift_arch = _normalize_swift_arch(arch_label)
     cmd = [
         swiftc,
         "-O",
+        "-target",
+        f"{swift_arch}-apple-macos{min_macos_version}",
         "-framework",
         "Cocoa",
         str(SWIFT_SRC),
@@ -130,6 +208,8 @@ def build_macos_app(
     <string>{version}</string>
     <key>CFBundleVersion</key>
     <string>{version}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>{min_macos_version}</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
@@ -194,6 +274,8 @@ def build_macos_app(
         os.chmod(bin_dir / "ffprobe", 0o755)
         bundled_ffprobe = True
 
+    verify_macos_bundle_min_version(app_dir, max_version=min_macos_version)
+
     dmg_path_str = ""
     dmg_sha256 = ""
     if create_dmg:
@@ -246,6 +328,7 @@ def build_macos_app(
         "dmg_sha256": dmg_sha256,
         "bundle_id": BUNDLE_ID,
         "version": version,
+        "min_macos_version": min_macos_version,
         "source_agent_script": str(agent_script),
         "source_agent_sha256": sha256_file(agent_script),
         "bundled_local_channels": bundled_channels,
@@ -274,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dmg", action="store_true", help="同时生成 .dmg 安装包")
     parser.add_argument("--arch", default="", help="架构标签（如 arm64 / x64）")
     parser.add_argument("--version", default=APP_VERSION, help="版本号")
+    parser.add_argument("--min-macos-version", default=MIN_MACOS_VERSION, help="最低兼容 macOS 版本（默认 12.0）")
     args = parser.parse_args(argv)
 
     agent = find_source_agent(args.agent_script or None)
@@ -287,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
         arch_label=args.arch,
         runtime_dir=Path(args.runtime_dir).expanduser().resolve() if args.runtime_dir else None,
         ui_dir=Path(args.ui_dir).expanduser().resolve() if args.ui_dir else None,
+        min_macos_version=args.min_macos_version,
     )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0

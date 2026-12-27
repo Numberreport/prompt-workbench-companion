@@ -1,4 +1,5 @@
 import importlib.util
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -20,11 +21,21 @@ class PackagerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             manifest = builder.build_macos_app(Path(td), agent)
             app_dir = Path(manifest["app_path"])
-            self.assertTrue((app_dir / "Contents" / "Info.plist").is_file())
-            self.assertTrue((app_dir / "Contents" / "MacOS" / "PromptWorkbenchCompanion").is_file())
+            plist_path = app_dir / "Contents" / "Info.plist"
+            exec_path = app_dir / "Contents" / "MacOS" / "PromptWorkbenchCompanion"
+            self.assertTrue(plist_path.is_file())
+            self.assertTrue(exec_path.is_file())
             self.assertTrue((app_dir / "Contents" / "Resources" / "supervisor.py").is_file())
             self.assertTrue((app_dir / "Contents" / "Resources" / "agent" / "local-artifact-sync.py").is_file())
             self.assertTrue((Path(td) / "build-manifest.json").is_file())
+
+            plist_data = plistlib.loads(plist_path.read_bytes())
+            self.assertEqual(plist_data.get("LSMinimumSystemVersion"), builder.MIN_MACOS_VERSION)
+            self.assertEqual(manifest.get("min_macos_version"), builder.MIN_MACOS_VERSION)
+            self.assertEqual(builder.read_macho_min_macos_versions(exec_path), [builder.MIN_MACOS_VERSION])
+            builder.verify_macos_bundle_min_version(app_dir, max_version=builder.MIN_MACOS_VERSION)
+            with self.assertRaises(RuntimeError):
+                builder.verify_macos_bundle_min_version(app_dir, max_version="11.0")
 
 
 if __name__ == "__main__":
