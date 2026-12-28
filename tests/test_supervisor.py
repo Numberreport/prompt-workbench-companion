@@ -90,6 +90,60 @@ class SupervisorTest(unittest.TestCase):
             after = sup.probe_health(port)
             self.assertEqual(after["state"], "offline")
 
+    def test_check_and_repair_smoke_polluted_config_preserves_custom_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1) Polluted config requires confirmation, backs up original, restores only polluted fields
+            polluted = root / "polluted.json"
+            original = {
+                "token": "keep-token",
+                "project_dirs": {"项目1": "/data/p1"},
+                "artifact_dir": r"C:\pw-builder\work\job-0.2.24-1798391240\smoke",
+                "local_port": 18799,
+            }
+            polluted.write_text(json.dumps(original, ensure_ascii=False, indent=2), encoding="utf-8")
+            orig_bytes = polluted.read_bytes()
+
+            report = sup.detect_smoke_config_pollution(polluted)
+            self.assertTrue(report["polluted"])
+            self.assertEqual(set(report["proposed_restore"].keys()), {"artifact_dir", "local_port"})
+
+            denied = sup.repair_smoke_polluted_config(polluted, confirmed=False)
+            self.assertFalse(denied["ok"])
+            self.assertEqual(denied["error_code"], "CONFIRMATION_REQUIRED")
+            self.assertEqual(polluted.read_bytes(), orig_bytes)
+
+            repaired = sup.repair_smoke_polluted_config(polluted, confirmed=True)
+            self.assertTrue(repaired["ok"])
+            self.assertTrue(repaired["repaired"])
+            bak = Path(repaired["backup_path"])
+            self.assertTrue(bak.is_file())
+            self.assertEqual(bak.read_bytes(), orig_bytes)
+            after = sup.load_config(polluted)
+            self.assertEqual(after["local_port"], 18793)
+            self.assertEqual(after["token"], "keep-token")
+            self.assertEqual(after["project_dirs"], {"项目1": "/data/p1"})
+            self.assertNotIn("pw-builder", after["artifact_dir"])
+
+            # 2) User custom port and dir are NEVER treated as polluted
+            custom = root / "custom.json"
+            custom_data = {"artifact_dir": "/Users/me/MyCustomDir", "local_port": 18888, "token": "t"}
+            custom.write_text(json.dumps(custom_data), encoding="utf-8")
+            self.assertFalse(sup.detect_smoke_config_pollution(custom)["polluted"])
+            noop = sup.repair_smoke_polluted_config(custom, confirmed=True)
+            self.assertFalse(noop["repaired"])
+            self.assertEqual(sup.load_config(custom), custom_data)
+
+    def test_build_child_env_and_cli_config_inheritance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = Path(td) / "iso" / "config.json"
+            ws_dir = Path(td) / "iso" / "workspace"
+            log_dir = Path(td) / "iso" / "logs"
+            env = sup.build_child_env(config_path=cfg_file, workspace_dir=ws_dir, log_dir=log_dir)
+            self.assertEqual(env["PROMPT_WORKBENCH_SYNC_CONFIG"], str(cfg_file.resolve()))
+            self.assertEqual(env["PROMPT_WORKBENCH_LOCAL_WORKSPACE"], str(ws_dir.resolve()))
+            self.assertEqual(env["PROMPT_WORKBENCH_LOG_DIR"], str(log_dir.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

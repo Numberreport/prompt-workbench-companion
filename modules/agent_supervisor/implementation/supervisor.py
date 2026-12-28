@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import runpy
 import signal
 import socket
@@ -26,17 +27,31 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 DEFAULT_PORT = 18793
+SMOKE_TEST_PORT = 18799
 DEFAULT_DIR_NAME = "提示词工作台产物"
 HEALTH_TIMEOUT_SEC = 1.5
 STARTUP_WAIT_SEC = 10.0
 MAX_CONSECUTIVE_FAILURES = 5
+_SMOKE_DIR_PATTERNS = (
+    re.compile(r"(?i)(?:^|[\\/])pw-builder[\\/]work[\\/]job-[^\\/]+[\\/]smoke(?:[\\/].*)?$"),
+    re.compile(r"(?i)(?:^|[\\/])pw-arm64-build-[^\\/]+[\\/]smoke(?:[\\/].*)?$"),
+    re.compile(r"(?i)(?:^|[\\/])pw-lan-win64-[^\\/]+[\\/]smoke(?:[\\/].*)?$"),
+    re.compile(r"(?i)(?:^|[\\/])pw-companion-smoke-[^\\/]+(?:[\\/].*)?$"),
+    re.compile(r"(?i)(?:^|[\\/])pw-smoke-(?:mac|win)(?:-[^\\/]+)?(?:[\\/].*)?$"),
+)
 
 
 def default_artifact_dir() -> Path:
+    override = os.environ.get("PROMPT_WORKBENCH_DEFAULT_ARTIFACT_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
     return Path.home() / "Documents" / DEFAULT_DIR_NAME
 
 
 def default_config_path() -> Path:
+    override = os.environ.get("PROMPT_WORKBENCH_SYNC_CONFIG", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "prompt-workbench-local-sync" / "config.json"
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
@@ -45,11 +60,128 @@ def default_config_path() -> Path:
 
 
 def default_log_dir() -> Path:
+    override = os.environ.get("PROMPT_WORKBENCH_LOG_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Logs" / "PromptWorkbenchCompanion"
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".local" / "state")
     return base / "prompt-workbench-companion" / "logs"
+
+
+def is_smoke_polluted_artifact_dir(raw_dir: str) -> bool:
+    text = str(raw_dir or "").strip()
+    if not text:
+        return False
+    return any(pat.search(text) for pat in _SMOKE_DIR_PATTERNS)
+
+
+def detect_smoke_config_pollution(path: Path) -> dict[str, Any]:
+    """只读检测 config.json 是否受打包冒烟测试污染，绝不改动用户自定义端口与目录。"""
+    resolved = path.expanduser().resolve()
+    cfg = load_config(resolved)
+    issues: list[dict[str, Any]] = []
+    proposed_restore: dict[str, Any] = {}
+
+    raw_dir = str(cfg.get("artifact_dir") or "").strip()
+    raw_port = cfg.get("local_port")
+    try:
+        parsed_port = int(raw_port) if raw_port not in (None, "") else None
+    except (TypeError, ValueError):
+        parsed_port = None
+
+    if is_smoke_polluted_artifact_dir(raw_dir):
+        rec_dir = str(default_artifact_dir())
+        issues.append({
+            "field": "artifact_dir",
+            "current": raw_dir,
+            "reason": "产物目录指向打包冒烟测试临时目录",
+            "recommended": rec_dir,
+        })
+        proposed_restore["artifact_dir"] = rec_dir
+
+    if parsed_port == SMOKE_TEST_PORT:
+        issues.append({
+            "field": "local_port",
+            "current": parsed_port,
+            "reason": f"监听端口为打包冒烟测试端口 {SMOKE_TEST_PORT}",
+            "recommended": DEFAULT_PORT,
+        })
+        proposed_restore["local_port"] = DEFAULT_PORT
+
+    preserved_fields = sorted(k for k in cfg.keys() if k not in proposed_restore)
+    return {
+        "ok": True,
+        "config_path": str(resolved),
+        "exists": resolved.is_file(),
+        "polluted": bool(issues),
+        "issues": issues,
+        "current": {"artifact_dir": raw_dir or None, "local_port": parsed_port},
+        "proposed_restore": proposed_restore,
+        "preserved_fields": preserved_fields,
+    }
+
+
+def _backup_config_file(path: Path) -> Path:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = f"{path.name}.bak-{stamp}"
+    candidate = path.parent / base
+    idx = 1
+    while candidate.exists():
+        candidate = path.parent / f"{base}-{idx:02d}"
+        idx += 1
+    raw = path.read_bytes()
+    fd, tmp_name = tempfile.mkstemp(prefix=".companion-cfg-bak-", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.write(fd, raw)
+        os.close(fd)
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_name, candidate)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    return candidate
+
+
+def repair_smoke_polluted_config(path: Path, *, confirmed: bool) -> dict[str, Any]:
+    """仅在用户确认后备份原配置并恢复受打包冒烟污染的字段，不覆盖用户自定义设置。"""
+    resolved = path.expanduser().resolve()
+    report = detect_smoke_config_pollution(resolved)
+    if not report["polluted"]:
+        return {
+            **report,
+            "repaired": False,
+            "backup_path": None,
+            "message": "未检测到打包冒烟测试导致的配置污染，保留现有配置不做修改。",
+        }
+    if not confirmed:
+        return {
+            **report,
+            "ok": False,
+            "error_code": "CONFIRMATION_REQUIRED",
+            "repaired": False,
+            "backup_path": None,
+            "message": "检测到打包冒烟测试污染的配置项；恢复前将先备份原配置，请用户确认后传入 --confirm 执行恢复。",
+        }
+    backup_path = _backup_config_file(resolved)
+    save_config_preserving(resolved, report["proposed_restore"])
+    return {
+        "ok": True,
+        "config_path": str(resolved),
+        "polluted": True,
+        "repaired": True,
+        "backup_path": str(backup_path),
+        "restored_fields": dict(report["proposed_restore"]),
+        "preserved_fields": report["preserved_fields"],
+        "message": f"已备份原配置至 {backup_path} 并仅恢复受冒烟测试影响的字段。",
+    }
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -152,8 +284,14 @@ def resolve_agent_script(explicit: str | None = None) -> Path | None:
     return None
 
 
-def build_child_env(ffmpeg_dir: Path | None = None) -> dict[str, str]:
-    """构建子进程环境，确保 macOS .app 从 Finder 启动时也能找到内置或系统 ffmpeg。"""
+def build_child_env(
+    ffmpeg_dir: Path | None = None,
+    *,
+    config_path: Path | None = None,
+    workspace_dir: Path | None = None,
+    log_dir: Path | None = None,
+) -> dict[str, str]:
+    """构建子进程环境，确保 macOS .app 从 Finder 启动时也能找到内置或系统 ffmpeg 并继承配置隔离。"""
     env = dict(os.environ)
     extra_paths: list[str] = []
     if ffmpeg_dir and ffmpeg_dir.is_dir():
@@ -166,6 +304,12 @@ def build_child_env(ffmpeg_dir: Path | None = None) -> dict[str, str]:
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    if config_path is not None:
+        env["PROMPT_WORKBENCH_SYNC_CONFIG"] = str(config_path.expanduser().resolve())
+    if workspace_dir is not None:
+        env["PROMPT_WORKBENCH_LOCAL_WORKSPACE"] = str(workspace_dir.expanduser().resolve())
+    if log_dir is not None:
+        env["PROMPT_WORKBENCH_LOG_DIR"] = str(log_dir.expanduser().resolve())
     return env
 
 
@@ -174,6 +318,7 @@ class SupervisorConfig:
     port: int = DEFAULT_PORT
     artifact_dir: Path = default_artifact_dir()
     config_path: Path = default_config_path()
+    workspace_dir: Path | None = None
     agent_script: Path | None = None
     ffmpeg_dir: Path | None = None
     python_exe: str = sys.executable
@@ -231,11 +376,18 @@ class AgentSupervisor:
             "--config",
             str(self.cfg.config_path),
         ]
+        if self.cfg.workspace_dir is not None:
+            agent_args.extend(["--workspace", str(self.cfg.workspace_dir)])
         if getattr(sys, "frozen", False):
             cmd = [self.cfg.python_exe, "serve-agent", "--agent-script", str(script), "--", *agent_args]
         else:
             cmd = [self.cfg.python_exe, str(script), *agent_args]
-        env = build_child_env(self.cfg.ffmpeg_dir)
+        env = build_child_env(
+            self.cfg.ffmpeg_dir,
+            config_path=self.cfg.config_path,
+            workspace_dir=self.cfg.workspace_dir,
+            log_dir=self.cfg.log_dir,
+        )
         self._log_file = self._open_log()
         self.external_agent = False
         popen_kwargs: dict[str, Any] = {
@@ -372,17 +524,34 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         extra = raw[idx + 1 :]
         raw = raw[:idx]
     parser = argparse.ArgumentParser(description="提示词工作台本机代理守护")
-    parser.add_argument("command", choices=["run", "status", "set-dir", "serve-agent"], default="status", nargs="?")
+    parser.add_argument(
+        "command",
+        choices=["run", "status", "set-dir", "serve-agent", "check-config", "repair-config"],
+        default="status",
+        nargs="?",
+    )
     parser.add_argument("--port", type=int, default=0, help="监听端口（默认读取配置或 18793）")
     parser.add_argument("--dir", dest="artifact_dir", default="", help="本机产物目录")
     parser.add_argument("--config", default="", help="配置文件路径")
+    parser.add_argument("--workspace", default="", help="独立工作台状态目录")
     parser.add_argument("--agent-script", default="", help="local-artifact-sync.py 路径")
     parser.add_argument("--ffmpeg-dir", default="", help="内置 ffmpeg/ffprobe 所在目录")
     parser.add_argument("--python", dest="python_exe", default="", help="运行代理的 Python 可执行文件路径")
     parser.add_argument("--new-dir", default="", help="set-dir 子命令的新产物目录")
+    parser.add_argument("--confirm", action="store_true", help="确认已获用户同意执行 repair-config")
     ns = parser.parse_args(raw)
     ns.extra = extra
     return ns
+
+
+def _extract_cli_option(argv_list: list[str], opt_name: str) -> str:
+    prefix = f"{opt_name}="
+    for idx, tok in enumerate(argv_list):
+        if tok == opt_name and idx + 1 < len(argv_list):
+            return argv_list[idx + 1]
+        if tok.startswith(prefix):
+            return tok[len(prefix):]
+    return ""
 
 
 def _ensure_utf8_stdio() -> None:
@@ -405,6 +574,18 @@ def main(argv: list[str] | None = None) -> int:
         extra = list(args.extra or [])
         if extra and extra[0] == "--":
             extra = extra[1:]
+        cfg_opt = args.config or _extract_cli_option(extra, "--config")
+        if cfg_opt:
+            resolved_cfg = str(Path(cfg_opt).expanduser().resolve())
+            os.environ["PROMPT_WORKBENCH_SYNC_CONFIG"] = resolved_cfg
+            if not _extract_cli_option(extra, "--config"):
+                extra.extend(["--config", resolved_cfg])
+        ws_opt = args.workspace or _extract_cli_option(extra, "--workspace")
+        if ws_opt:
+            resolved_ws = str(Path(ws_opt).expanduser().resolve())
+            os.environ["PROMPT_WORKBENCH_LOCAL_WORKSPACE"] = resolved_ws
+            if not _extract_cli_option(extra, "--workspace"):
+                extra.extend(["--workspace", resolved_ws])
         script_dir = str(script.parent)
         if script_dir not in sys.path:
             sys.path.insert(0, script_dir)
@@ -413,6 +594,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     config_path = Path(args.config).expanduser() if args.config else default_config_path()
+    os.environ["PROMPT_WORKBENCH_SYNC_CONFIG"] = str(config_path.expanduser().resolve())
+
+    if args.command == "check-config":
+        print(json.dumps(detect_smoke_config_pollution(config_path), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "repair-config":
+        res = repair_smoke_polluted_config(config_path, confirmed=bool(args.confirm))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 2
+
     saved = load_config(config_path)
 
     port = args.port or int(saved.get("local_port") or DEFAULT_PORT)
@@ -441,11 +633,13 @@ def main(argv: list[str] | None = None) -> int:
     python_exe = args.python_exe or sys.executable
     ffmpeg_dir = Path(args.ffmpeg_dir).expanduser() if args.ffmpeg_dir else None
     script = resolve_agent_script(args.agent_script or None)
+    workspace_dir = Path(args.workspace).expanduser().resolve() if args.workspace else None
     sup = AgentSupervisor(
         SupervisorConfig(
             port=port,
             artifact_dir=artifact_dir,
             config_path=config_path,
+            workspace_dir=workspace_dir,
             agent_script=script,
             ffmpeg_dir=ffmpeg_dir,
             python_exe=python_exe,

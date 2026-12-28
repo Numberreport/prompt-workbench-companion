@@ -24,7 +24,7 @@ REMOTE_URL = "https://workbench.xunux.top/"
 APP_NAME = "提示词工作台伴侣"
 AUTOSTART_VALUE_NAME = "PromptWorkbenchCompanion"
 MUTEX_NAME = "Global\\PromptWorkbenchCompanionSingleInstance"
-SUPERVISOR_SUBCOMMANDS = frozenset({"serve-agent", "run", "status", "set-dir"})
+SUPERVISOR_SUBCOMMANDS = frozenset({"serve-agent", "run", "status", "set-dir", "check-config", "repair-config"})
 
 
 def _resource_root() -> Path:
